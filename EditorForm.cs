@@ -98,6 +98,7 @@ internal sealed class EditorForm : Form
     }
 
     private const int SwatchSize = 30;
+    private const int ToolbarHostBaseHeight = 52;
     private const int HistoryLimit = 10;
 
     // 表示倍率を保ち、キャプチャ画像を歪めない。
@@ -110,6 +111,11 @@ internal sealed class EditorForm : Form
     private readonly Panel _toolbarViewport;
     private readonly Panel _ocrHost;
     private readonly FlowLayoutPanel _toolbar;
+    private readonly ChromeHScrollBar _scrollBar;
+    private readonly System.Windows.Forms.Timer _scrollBarTimer = new() { Interval = 120 };
+    private int _toolbarScrollX;
+    private int _thumbWidthPx;
+    private long _scrollActivityTick;
     private Color _penColor;
     private int _penWidth;
     private Button? _outlineToggle;
@@ -158,11 +164,13 @@ internal sealed class EditorForm : Form
         _toolbarHost = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 52,
+            Height = ToolbarHostBaseHeight,
             BackColor = Color.FromArgb(39, 42, 46)
         };
-        _toolbarViewport = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, AutoScroll = true };
+        _toolbarViewport = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, AutoScroll = false };
         _ocrHost = new Panel { Dock = DockStyle.Right, Width = 80, BackColor = _toolbarHost.BackColor };
+        _scrollBar = new ChromeHScrollBar();
+        _scrollBar.ThumbMoved += OnThumbMoved;
         SizeToCapturedImage();
 
         _toolbar = new FlowLayoutPanel
@@ -249,6 +257,8 @@ internal sealed class EditorForm : Form
         HighlightSelectedBrushSize();
 
         _toolbarViewport.Controls.Add(_toolbar);
+        _toolbarViewport.Controls.Add(_scrollBar);
+        _scrollBar.BringToFront();
         _toolbarHost.Controls.Add(_toolbarViewport);
         _toolbarHost.Controls.Add(_ocrHost);
         _ocrHost.BringToFront();
@@ -270,6 +280,9 @@ internal sealed class EditorForm : Form
         _toolbar.SizeChanged += (_, _) => CenterToolbar();
         Load += (_, _) => CenterToolbar();
         Shown += (_, _) => BeginInvoke(CenterToolbar);
+        HookWheel(_toolbarHost);
+        _scrollBarTimer.Tick += (_, _) => UpdateScrollBarVisibility();
+        _scrollBarTimer.Start();
     }
 
     internal void ApplyLanguage(){UiLanguage.Apply(this);for(int i=0;i<_swatchButtons.Count;i++)_swatchButtons[i].AccessibleName=UiLanguage.F("色 {0}",i+1);for(int i=0;i<_brushSizeButtons.Count;i++)_brushSizeButtons[i].AccessibleName=UiLanguage.F("ブラシサイズ {0}",_preferences.BrushSizes[i]);foreach(ToolStripItem item in _canvasMenu.Items)UiLanguage.Apply(item);foreach(Form owned in OwnedForms)UiLanguage.Apply(owned);}
@@ -360,11 +373,64 @@ internal sealed class EditorForm : Form
         ClientSize = new Size(canvasWidth, canvasHeight + _toolbarHost.Height);
     }
 
+    private int MaxToolbarScroll() => Math.Max(0, _toolbar.Width - _toolbarViewport.ClientSize.Width);
+
+    private void SetToolbarScroll(int value)
+    {
+        _toolbarScrollX = Math.Clamp(value, 0, MaxToolbarScroll());
+        CenterToolbar();
+    }
+
+    private void OnThumbMoved(int thumbX)
+    {
+        var track = _toolbarViewport.ClientSize.Width - _thumbWidthPx;
+        var max = MaxToolbarScroll();
+        if (track <= 0 || max <= 0) return;
+        SetToolbarScroll((int)((long)thumbX * max / track));
+        _scrollActivityTick = Environment.TickCount64;
+    }
+
+    private void ToolbarMouseWheel(object? sender, MouseEventArgs e)
+    {
+        if (MaxToolbarScroll() <= 0) return;
+        SetToolbarScroll(_toolbarScrollX - Math.Sign(e.Delta) * 48);
+        _scrollActivityTick = Environment.TickCount64;
+    }
+
+    private void HookWheel(Control root)
+    {
+        root.MouseWheel += ToolbarMouseWheel;
+        foreach (Control child in root.Controls) HookWheel(child);
+    }
+
+    private void UpdateScrollBarVisibility()
+    {
+        var show = MaxToolbarScroll() > 0
+            && (_scrollBar.Dragging
+                || _toolbarHost.ClientRectangle.Contains(_toolbarHost.PointToClient(Cursor.Position))
+                || Environment.TickCount64 - _scrollActivityTick < 900);
+        if (_scrollBar.Visible != show) _scrollBar.Visible = show;
+    }
+
+    private void LayoutScrollBar()
+    {
+        var width = _toolbarViewport.ClientSize.Width;
+        var height = _toolbarViewport.ClientSize.Height;
+        _scrollBar.Bounds = new Rectangle(0, height - ChromeHScrollBar.BarHeight, width, ChromeHScrollBar.BarHeight);
+        var max = MaxToolbarScroll();
+        if (max <= 0) { _thumbWidthPx = 0; _scrollBar.Visible = false; return; }
+        _thumbWidthPx = Math.Max(28, (int)((long)width * width / Math.Max(1, _toolbar.Width)));
+        var thumbX = (int)((long)_toolbarScrollX * (width - _thumbWidthPx) / max);
+        _scrollBar.SetThumb(thumbX, _thumbWidthPx);
+    }
+
     private void CenterToolbar()
     {
-        _toolbar.Location = new Point(
-            Math.Max(0, (_toolbarViewport.Width - _toolbar.Width) / 2),
-            Math.Max(0, (_toolbarViewport.Height - _toolbar.Height) / 2));
+        var max = MaxToolbarScroll();
+        _toolbarScrollX = Math.Clamp(_toolbarScrollX, 0, max);
+        var x = max > 0 ? -_toolbarScrollX : Math.Max(0, (_toolbarViewport.Width - _toolbar.Width) / 2);
+        _toolbar.Location = new Point(x, Math.Max(0, (_toolbarViewport.Height - _toolbar.Height) / 2));
+        LayoutScrollBar();
     }
 
     protected override void WndProc(ref Message m)
@@ -596,11 +662,80 @@ internal sealed class EditorForm : Form
         if (disposing)
         {
             FinishStroke(false);
+            _scrollBarTimer.Dispose();
             _gpuRenderer.Dispose();
             ClearHistory(_undoHistory);
             ClearHistory(_redoHistory);
             _image.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    // Chrome 形式の横スクロールバー。細いオーバーレイ表示で、ホバー・ホイール・ドラッグのときだけ現れる。
+    private sealed class ChromeHScrollBar : Control
+    {
+        internal const int BarHeight = 10;
+        private int _thumbX;
+        private int _thumbWidth;
+        private int _dragOffset = -1;
+
+        internal event Action<int>? ThumbMoved;
+        internal bool Dragging => _dragOffset >= 0;
+
+        internal ChromeHScrollBar()
+        {
+            DoubleBuffered = true;
+            BackColor = Color.FromArgb(39, 42, 46);
+            Visible = false;
+        }
+
+        internal void SetThumb(int x, int width)
+        {
+            if (x == _thumbX && width == _thumbWidth) return;
+            _thumbX = x;
+            _thumbWidth = width;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (_thumbWidth <= 0) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new RectangleF(_thumbX + 1, 2, _thumbWidth - 2, BarHeight - 4);
+            using var path = new GraphicsPath();
+            path.AddArc(rect.Left, rect.Top, rect.Height, rect.Height, 90, 180);
+            path.AddArc(rect.Right - rect.Height, rect.Top, rect.Height, rect.Height, 270, 180);
+            path.CloseFigure();
+            using var brush = new SolidBrush(Dragging ? Color.FromArgb(170, 175, 182) : Color.FromArgb(120, 125, 132));
+            e.Graphics.FillPath(brush, path);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            Capture = true;
+            if (e.X >= _thumbX && e.X < _thumbX + _thumbWidth)
+            {
+                _dragOffset = e.X - _thumbX;
+            }
+            else
+            {
+                _dragOffset = _thumbWidth / 2;
+                ThumbMoved?.Invoke(e.X - _dragOffset);
+            }
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (Dragging) ThumbMoved?.Invoke(e.X - _dragOffset);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            _dragOffset = -1;
+            Capture = false;
+            Invalidate();
+        }
     }
 }
