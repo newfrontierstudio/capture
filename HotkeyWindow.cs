@@ -20,7 +20,11 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     private int _id;
+    private Keys _key;
+    private readonly uint _modifiers;
+    private bool _failedBefore;
     internal bool IsRegistered {get;private set;}
+    internal int LastError {get;private set;}
 
     public event Action? HotkeyPressed;
 
@@ -30,16 +34,33 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
     public HotkeyWindow(int id, Keys key, uint modifiers = 0)
     {
         _id = id;
+        _key = key;
+        _modifiers = modifiers;
         CreateHandle(new CreateParams { Parent = (IntPtr)HWND_MESSAGE });
+        TryRegister();
+    }
 
-        IsRegistered=RegisterHotKey(Handle, _id, modifiers|0x4000, (uint)key);
-        if (!IsRegistered)
+    /// <summary>
+    /// 未登録なら登録を試みる。起動時に失敗したホットキーの自己回復用に、
+    /// TrayApplicationContext のタイマーから定期的に呼ばれる。
+    /// </summary>
+    public bool TryRegister()
+    {
+        if (IsRegistered) return true;
+        IsRegistered = RegisterHotKey(Handle, _id, _modifiers | 0x4000, (uint)_key);
+        if (IsRegistered)
         {
-            // よくある原因: 他のアプリがすでに同じキーを登録している。
-            AppLog.Error(new InvalidOperationException(
-                $"RegisterHotKey に失敗しました (Win32 error {Marshal.GetLastWin32Error()})。" +
-                "他のアプリが同じキーを使っている可能性があります。"));
+            if (_failedBefore) AppLog.Info($"RegisterHotKey recovered for {_key} (id {_id}).");
+            return true;
         }
+        _failedBefore = true;
+        LastError = Marshal.GetLastWin32Error();
+        // よくある原因: 他のアプリがすでに同じキーを登録している (1409)、
+        // または対話型セッションで実行されていない (1459)。
+        AppLog.Error(new InvalidOperationException(
+            $"RegisterHotKey に失敗しました (Win32 error {LastError})。" +
+            "他のアプリが同じキーを使っている可能性があります。"));
+        return false;
     }
 
     public bool TryChangeKey(Keys key)
@@ -49,6 +70,7 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
         if (!RegisterHotKey(Handle, nextId, 0x4000, (uint)key)) return false;
         UnregisterHotKey(Handle, _id);
         _id = nextId;
+        _key = key;
         IsRegistered=true;
         return true;
     }

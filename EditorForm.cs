@@ -120,6 +120,7 @@ internal sealed class EditorForm : Form
     private int _penWidth;
     private Button? _outlineToggle;
     private Button? _outlineColorButton;
+    private Button? _trpToggle;
     private readonly System.Windows.Forms.Timer _outlineSaveTimer=new(){Interval=300};
     private bool _choosingOutlineColor;
     private Bitmap? _pendingStrokeSnapshot;
@@ -152,7 +153,7 @@ internal sealed class EditorForm : Form
         _preferences = EditorPreferences.Load();
         _penColor = Color.FromArgb(_preferences.PaletteColors[_preferences.SelectedPaletteIndex]);
         _penWidth = _preferences.BrushSizes[_preferences.SelectedBrushSizeIndex];
-        Text = "CaptureZoo Ver."+Application.ProductVersion.Split('+')[0];
+        Text = "Capture Ver."+Application.ProductVersion.Split('+')[0];
         Icon = AppIcon.Load();
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.Sizable;
@@ -252,6 +253,10 @@ internal sealed class EditorForm : Form
         outlineWidth.ValueChanged+=(_,_)=>{_preferences.OutlineHalfPixels=outlineWidth.Value;_outlineSaveTimer.Stop();_outlineSaveTimer.Start();};
         _outlineSaveTimer.Tick+=(_,_)=>{_outlineSaveTimer.Stop();_preferences.Save();};
         outlineHost.Controls.AddRange([_outlineToggle,_outlineColorButton,outlineWidth]);_toolbar.Controls.Add(outlineHost);UpdateOutlineControls();
+        _trpToggle=new Button{Text="TRP",Width=48,Height=SwatchSize,ForeColor=Color.White,BackColor=Color.FromArgb(70,73,82),FlatStyle=FlatStyle.Flat,TabStop=false,Margin=new Padding(10,0,0,0),AccessibleName="TRP off"};
+        _trpToggle.FlatAppearance.BorderColor=Color.White;_trpToggle.FlatAppearance.BorderSize=0;
+        _trpToggle.Click+=(_,_)=>{_preferences.TrpEnabled=!_preferences.TrpEnabled;UpdateTrpButton();_preferences.Save();};
+        _toolbar.Controls.Add(_trpToggle);UpdateTrpButton();
         var ocr=new Button{Text="OCR",Width=72,Height=SwatchSize,ForeColor=Color.White,BackColor=Color.FromArgb(70,73,82),FlatStyle=FlatStyle.Flat,Padding=new Padding(4,0,4,0),Location=new Point(4,8),AccessibleName=UiLanguage.T("文字を読み取る（OCR）")};ocr.Click+=(_,_)=>ReadText();_ocrHost.Controls.Add(ocr);
         _canvasMenu.Items.Add("OCR",null,(_,_)=>ReadText());_canvas.Disposed+=(_,_)=>_canvasMenu.Dispose();
         HighlightSelectedBrushSize();
@@ -271,7 +276,7 @@ internal sealed class EditorForm : Form
         _canvas.MouseUp += (sender, e) => { if(e.Button==MouseButtons.Right){FinishOcrSelection(e.Location);return;}if(e.Button==MouseButtons.Left)CanvasMouseMove(sender,e);EndStroke(); };
         _canvas.Paint += PaintStrokePreview;
         _canvas.Paint += PaintOcrSelection;
-        _canvas.RenderGpu=()=>_gpuRenderer.Draw(_canvas.Handle,_canvas.ClientSize,_strokeChanged&&_undoHistory.Count>0?_undoHistory[^1]:_image,_gpuImageRevision,_gpuStrokeId,_strokeSegments,_smoothStroke.Preview,_penColor,_penWidth,_canvas.BackColor,_ocrSelection,_preferences.OutlineEnabled,OutlineColor,OutlineWidth);
+        _canvas.RenderGpu=()=>_gpuRenderer.Draw(_canvas.Handle,_canvas.ClientSize,_strokeChanged&&_undoHistory.Count>0?_undoHistory[^1]:_image,_gpuImageRevision,_gpuStrokeId,_strokeSegments,_smoothStroke.Preview,EffectivePenColor,_penWidth,_canvas.BackColor,_ocrSelection,_preferences.OutlineEnabled,EffectiveOutlineColor,OutlineWidth);
         _canvas.MouseCaptureChanged += (_, _) => { if (!_canvas.Capture){CancelOcrSelection();EndStroke();} };
         _canvas.CanvasDoubleClick += (_, _) => CopyAndClose();
 
@@ -347,6 +352,18 @@ internal sealed class EditorForm : Form
         }
     }
     private Color OutlineColor=>Color.FromArgb(_preferences.PaletteColors[_preferences.OutlinePaletteIndex]);
+    // TRP オン時は、選択中の色を 50% の不透明度で描く（ペン本体と縁取りの両方）。
+    private const int TrpAlpha=128;
+    private Color EffectivePenColor=>_preferences.TrpEnabled?Color.FromArgb(TrpAlpha,_penColor):_penColor;
+    private Color EffectiveOutlineColor=>_preferences.TrpEnabled?Color.FromArgb(TrpAlpha,OutlineColor):OutlineColor;
+    private void UpdateTrpButton()
+    {
+        if(_trpToggle==null)return;
+        var on=_preferences.TrpEnabled;
+        _trpToggle.BackColor=on?Color.FromArgb(84,216,255):Color.FromArgb(70,73,82);
+        _trpToggle.ForeColor=on?Color.FromArgb(30,31,36):Color.White;
+        _trpToggle.AccessibleName=on?"TRP on":"TRP off";
+    }
     private float OutlineWidth=>_preferences.OutlineHalfPixels/2f;
     private void UpdateOutlineControls()
     {
@@ -543,7 +560,7 @@ internal sealed class EditorForm : Form
         _smoothStroke.Start(_last.Value);_strokeSegments.Clear();_gpuStrokeId++;
         _pendingStrokeSnapshot=new Bitmap(_image);
         _strokeGraphics=Graphics.FromImage(_image);_strokeGraphics.SmoothingMode=SmoothingMode.AntiAlias;_strokeGraphics.PixelOffsetMode=PixelOffsetMode.HighQuality;
-        _strokePen=new Pen(_penColor,_penWidth){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round};
+        _strokePen=new Pen(EffectivePenColor,_penWidth){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round};
         _canvas.Capture=true;
     }
 
@@ -577,7 +594,7 @@ internal sealed class EditorForm : Form
     private void DrawStroke(Graphics graphics,GraphicsPath path)
     {
         if(path.PointCount==0||_strokePen==null)return;
-        if(_preferences.OutlineEnabled){using var edge=new Pen(OutlineColor,_penWidth+2*OutlineWidth){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round};graphics.DrawPath(edge,path);}
+        if(_preferences.OutlineEnabled){using var edge=new Pen(EffectiveOutlineColor,_penWidth+2*OutlineWidth){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round};graphics.DrawPath(edge,path);}
         graphics.DrawPath(_strokePen,path);
     }
 

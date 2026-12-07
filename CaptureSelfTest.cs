@@ -21,7 +21,14 @@ internal static class CaptureSelfTest
             typeof(EditorForm).GetMethod("RestoreRedo",flags)!.Invoke(editor,null);
             if(image.GetPixel(30,30).ToArgb()!=Color.Black.ToArgb())throw new Exception("Redo did not restore the stroke");
             if(source.GetPixel(30,30).ToArgb()!=Color.White.ToArgb())throw new Exception("Editing changed the original image");
-            if(!editor.Text.StartsWith("CaptureZoo"))throw new Exception("Application branding mismatch");
+            if(!editor.Text.StartsWith("Capture Ver."))throw new Exception("Application branding mismatch");
+            var editorPreferences=(EditorPreferences)typeof(EditorForm).GetField("_preferences",flags)!.GetValue(editor)!;
+            var effectivePenColor=typeof(EditorForm).GetProperty("EffectivePenColor",flags)!;
+            editorPreferences.TrpEnabled=false;
+            if(((Color)effectivePenColor.GetValue(editor)!).A!=255)throw new Exception("TRP off must keep pen strokes opaque");
+            editorPreferences.TrpEnabled=true;
+            if(((Color)effectivePenColor.GetValue(editor)!).A!=128)throw new Exception("TRP on must draw pen strokes at 50% opacity");
+            editorPreferences.TrpEnabled=false;
             using(var recovery=new EditorForm(source,_=>{})){
                 Exception? failure=null;
                 recovery.Shown+=(_,_)=>recovery.BeginInvoke((Action)(()=>{

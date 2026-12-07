@@ -35,6 +35,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "CaptureZoo", "hotkey.txt");
     private readonly Control _dispatcher = new();
+    private readonly System.Windows.Forms.Timer _hotkeyRetryTimer = new() { Interval = 5000 };
 
     public TrayApplicationContext()
     {
@@ -86,14 +87,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _trayIcon = new NotifyIcon
         {
             Icon = _appIcon,
-            Text = UiLanguage.F("CaptureZoo ({0}でキャプチャ)",_captureKey),
+            Text = UiLanguage.F("Capture ({0}でキャプチャ)",_captureKey),
             Visible = true,
             ContextMenuStrip = menu
         };
         _trayIcon.DoubleClick += (_, _) => RunCaptureFlow();
         var languageMenu=new ToolStripMenuItem("Language");menu.Items.Insert(menu.Items.Count-1,languageMenu);
         foreach(var value in new[]{"auto","ja","en"}){string choice=value;var item=new ToolStripMenuItem(choice=="ja"?"Japanese":choice=="en"?"English":"Auto (Windows)"){Tag=choice,Checked=UiLanguage.Selection==choice};languageMenu.DropDownItems.Add(item);
-            item.Click+=(_,_)=>{try{UiLanguage.Set(choice);foreach(ToolStripMenuItem option in languageMenu.DropDownItems)option.Checked=(string)option.Tag! == choice;foreach(var editor in _editors)editor.ApplyLanguage();}catch(Exception error){MessageBox.Show(error.Message,"CaptureZoo");}};
+            item.Click+=(_,_)=>{try{UiLanguage.Set(choice);foreach(ToolStripMenuItem option in languageMenu.DropDownItems)option.Checked=(string)option.Tag! == choice;foreach(var editor in _editors)editor.ApplyLanguage();}catch(Exception error){MessageBox.Show(error.Message,"Capture");}};
         }
 
 
@@ -102,7 +103,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         ocrHotkey=new HotkeyWindow(10,ocrKey);
         ocrHotkey.HotkeyPressed+=()=>_dispatcher.BeginInvoke((Action)RunOcrFlow);
         AppLog.Info($"OCR {ocrKey} registration: {ocrHotkey.IsRegistered}.");
-        if(!ocrHotkey.IsRegistered)_trayIcon.ShowBalloonTip(4000,"CaptureZoo",UiLanguage.F("{0}を登録できません。アイコンの右クリックで別のキーを選んでください。",ocrKey),ToolTipIcon.Warning);
+        if(!ocrHotkey.IsRegistered)_trayIcon.ShowBalloonTip(4000,"Capture",UiLanguage.F("{0}を登録できません。アイコンの右クリックで別のキーを選んでください。",ocrKey),ToolTipIcon.Warning);
         _hotkeyWindow.HotkeyPressed += () =>
         {
             AppLog.Info($"{_captureKey} received.");
@@ -112,7 +113,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if(System.Diagnostics.Process.GetProcessesByName("CaptureZoo").Length > 1) _dispatcher.BeginInvoke((Action)RunCaptureFlow);
 
         AppLog.Info($"Tray daemon started. {_captureKey} registration: {_hotkeyWindow.IsRegistered}.");
-        if(!_hotkeyWindow.IsRegistered && System.Diagnostics.Process.GetProcessesByName("CaptureZoo").Length <= 1)_trayIcon.ShowBalloonTip(5000,"CaptureZoo",UiLanguage.F("{0}を登録できません。アイコンの右クリックで別のキーを選んでください。",_captureKey),ToolTipIcon.Warning);
+        if(!_hotkeyWindow.IsRegistered && System.Diagnostics.Process.GetProcessesByName("CaptureZoo").Length <= 1)_trayIcon.ShowBalloonTip(5000,"Capture",UiLanguage.F("{0}を登録できません。アイコンの右クリックで別のキーを選んでください。",_captureKey),ToolTipIcon.Warning);
+        _hotkeyRetryTimer.Tick += (_, _) => RetryHotkeyRegistration();
+        if (!_hotkeyWindow.IsRegistered || !ocrHotkey.IsRegistered)
+        {
+            AppLog.Info("Hotkey registration incomplete; retrying every 5 seconds until both keys are registered.");
+            _hotkeyRetryTimer.Start();
+        }
+    }
+
+    private void RetryHotkeyRegistration()
+    {
+        if (!_hotkeyWindow.IsRegistered) _hotkeyWindow.TryRegister();
+        if (!ocrHotkey.IsRegistered) ocrHotkey.TryRegister();
+        if (_hotkeyWindow.IsRegistered && ocrHotkey.IsRegistered)
+        {
+            _hotkeyRetryTimer.Stop();
+            AppLog.Info("Hotkey registration recovered; retry stopped.");
+        }
     }
 
     private void ChangeHotkey(Keys key)
@@ -122,7 +140,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (!_hotkeyWindow.TryChangeKey(key))
         {
             MessageBox.Show(UiLanguage.F("{0} は他のアプリで使用されています。別のキーを選んでください。",key),
-                "CaptureZoo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                "Capture", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         var previous = _captureKey;
@@ -135,12 +153,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             _hotkeyWindow.TryChangeKey(previous);
             AppLog.Error(error);
-            MessageBox.Show(UiLanguage.T("ショートカット設定を保存できませんでした。"), "CaptureZoo");
+            MessageBox.Show(UiLanguage.T("ショートカット設定を保存できませんでした。"), "Capture");
             return;
         }
         _captureKey = key;
         _captureItem.Text = $"Capture now ({key})";
-        _trayIcon.Text = UiLanguage.F("CaptureZoo ({0}でキャプチャ)",key);
+        _trayIcon.Text = UiLanguage.F("Capture ({0}でキャプチャ)",key);
         foreach (ToolStripMenuItem item in _hotkeyMenu.DropDownItems) item.Checked = (Keys)item.Tag! == key;
         RefreshShortcutMenus();
         AppLog.Info($"Capture hotkey changed to {key}.");
@@ -155,9 +173,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void ChangeOcrKey(Keys key)
     {
         if(key==_captureKey||(key==ocrKey&&ocrHotkey.IsRegistered))return;
-        if(!ocrHotkey.TryChangeKey(key)){MessageBox.Show(UiLanguage.F("{0} は他のアプリで使用されています。別のキーを選んでください。",key),"CaptureZoo");return;}
+        if(!ocrHotkey.TryChangeKey(key)){MessageBox.Show(UiLanguage.F("{0} は他のアプリで使用されています。別のキーを選んでください。",key),"Capture");return;}
         try{Directory.CreateDirectory(Path.GetDirectoryName(OcrKeyPath)!);File.WriteAllText(OcrKeyPath,key.ToString());}
-        catch(Exception error){ocrHotkey.TryChangeKey(ocrKey);AppLog.Error(error);MessageBox.Show(UiLanguage.T("ショートカット設定を保存できませんでした。"),"CaptureZoo");return;}
+        catch(Exception error){ocrHotkey.TryChangeKey(ocrKey);AppLog.Error(error);MessageBox.Show(UiLanguage.T("ショートカット設定を保存できませんでした。"),"Capture");return;}
         ocrKey=key;RefreshShortcutMenus();
     }
 
@@ -190,7 +208,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (Exception error)
         {
             AppLog.Error(error);
-            MessageBox.Show(UiLanguage.T("キャプチャに失敗しました。CaptureZoo.log を送ってください。"), "CaptureZoo");
+            MessageBox.Show(UiLanguage.T("キャプチャに失敗しました。CaptureZoo.log を送ってください。"), "Capture");
         }
         finally
         {
@@ -213,15 +231,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
             if(overlay.ShowDialog()!=DialogResult.OK||overlay.SelectedImage==null)return;
             _activeCaptureWindow=null;
             using var image=new Bitmap(overlay.SelectedImage);
-            _trayIcon.ShowBalloonTip(2000,"CaptureZoo",UiLanguage.T("文字を読み取っています…"),ToolTipIcon.Info);
+            _trayIcon.ShowBalloonTip(2000,"Capture",UiLanguage.T("文字を読み取っています…"),ToolTipIcon.Info);
             await OcrModelStore.EnsureAsync(null,request.Token);
             var result=await OcrService.ReadAsync(image,request.Token);
             request.Token.ThrowIfCancellationRequested();
-            if(string.IsNullOrWhiteSpace(result.Text)){_trayIcon.ShowBalloonTip(2500,"CaptureZoo",UiLanguage.T("文字が見つかりませんでした。文字の範囲を大きめに選んでお試しください。"),ToolTipIcon.Info);return;}
+            if(string.IsNullOrWhiteSpace(result.Text)){_trayIcon.ShowBalloonTip(2500,"Capture",UiLanguage.T("文字が見つかりませんでした。文字の範囲を大きめに選んでお試しください。"),ToolTipIcon.Info);return;}
             for(int attempt=0;;attempt++){try{Clipboard.SetText(result.Text);break;}catch(System.Runtime.InteropServices.ExternalException) when(attempt<3){await Task.Delay(150,request.Token);}}
-            _trayIcon.ShowBalloonTip(2000,"CaptureZoo",UiLanguage.T("テキストをコピーしました。"),ToolTipIcon.Info);
+            _trayIcon.ShowBalloonTip(2000,"Capture",UiLanguage.T("テキストをコピーしました。"),ToolTipIcon.Info);
         }catch(OperationCanceledException){}
-        catch(Exception error){AppLog.Error(error);_trayIcon.ShowBalloonTip(3000,"CaptureZoo",UiLanguage.T("読み取りできませんでした。接続または画像を確認して、もう一度お試しください。"),ToolTipIcon.Warning);}
+        catch(Exception error){AppLog.Error(error);_trayIcon.ShowBalloonTip(3000,"Capture",UiLanguage.T("読み取りできませんでした。接続または画像を確認して、もう一度お試しください。"),ToolTipIcon.Warning);}
         finally{_activeCaptureWindow=null;_capturing=false;if(ocrCancellation==request)ocrCancellation=null;request.Dispose();}
     }
 
@@ -265,6 +283,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        _hotkeyRetryTimer.Stop();
+        _hotkeyRetryTimer.Dispose();
         CancelCapture();
         foreach(var editor in _editors.ToArray())editor.CancelCapture();
         

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Product>CaptureZoo</Product><AssemblyTitle>CaptureZoo</AssemblyTitle><Version>1.0.23</Version><FileVersion>1.0.23.0</FileVersion><AssemblyVersion>1.0.23.0</AssemblyVersion>
+    <Product>Capture</Product><AssemblyTitle>Capture</AssemblyTitle><Version>1.0.25</Version><FileVersion>1.0.25.0</FileVersion><AssemblyVersion>1.0.25.0</AssemblyVersion>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>

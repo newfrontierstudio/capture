@@ -1,17 +1,17 @@
 [Setup]
 AppId={{0C7E70AD-F371-48F7-9778-2162C98EA2DC}
-AppName=CaptureZoo
-AppVersion=1.0.23
+AppName=Capture
+AppVersion=1.0.25
 AppPublisher=newfrontierstudio
-AppPublisherURL=https://github.com/newfrontierstudio/capture-zoo
+AppPublisherURL=https://github.com/newfrontierstudio/capture
 DefaultDirName={localappdata}\Programs\CaptureZoo
-DefaultGroupName=CaptureZoo
+DefaultGroupName=Capture
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir=..\artifacts
-OutputBaseFilename=CaptureZoo-1.0.23-Setup-x64
+OutputBaseFilename=CaptureZoo-1.0.25-Setup-x64
 SetupIconFile=..\capture.ico
 UninstallDisplayIcon={app}\CaptureZoo.exe
 Compression=lzma2
@@ -26,8 +26,8 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 [CustomMessages]
 english.DesktopIcon=Create a desktop shortcut
 japanese.DesktopIcon=デスクトップにショートカットを作成
-english.LaunchApp=Launch CaptureZoo
-japanese.LaunchApp=CaptureZooを起動
+english.LaunchApp=Launch Capture
+japanese.LaunchApp=Captureを起動
 english.RuntimeTitle=Preparing runtime
 japanese.RuntimeTitle=実行環境の準備
 english.RuntimeDownload=Downloading Microsoft .NET Desktop Runtime.
@@ -50,13 +50,14 @@ Name: "desktopicon"; Description: "{cm:DesktopIcon}"; Flags: unchecked
 Source: "..\artifacts\app-light\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb"
 
 [Icons]
-Name: "{group}\CaptureZoo"; Filename: "{app}\CaptureZoo.exe"
-Name: "{autodesktop}\CaptureZoo"; Filename: "{app}\CaptureZoo.exe"; Tasks: desktopicon
+Name: "{group}\Capture"; Filename: "{app}\CaptureZoo.exe"
+Name: "{autodesktop}\Capture"; Filename: "{app}\CaptureZoo.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\CaptureZoo.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
 
 [InstallDelete]
+Type: filesandordirs; Name: "{autoprograms}\CaptureZoo"
 #include "runtime-cleanup.iss"
 
 [Code]

@@ -57,7 +57,7 @@ internal sealed class CaptureOverlay : Form
     {
         _desktop = desktop;
         _virtualScreen = SystemInformation.VirtualScreen;
-        Text = UiLanguage.T("CaptureZoo - 範囲選択");
+        Text = UiLanguage.T("Capture - 範囲選択");
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         Bounds = _virtualScreen;

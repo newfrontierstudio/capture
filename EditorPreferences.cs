@@ -26,6 +26,7 @@ internal sealed class EditorPreferences
     public bool OutlineEnabled { get; set; }
     public int OutlinePaletteIndex { get; set; } = 1;
     public int OutlineHalfPixels { get; set; } = 4;
+    public bool TrpEnabled { get; set; }
 
     public static EditorPreferences Load()
     {

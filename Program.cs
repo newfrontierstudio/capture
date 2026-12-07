@@ -1,16 +1,25 @@
 using System.Drawing;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace CaptureZoo;
 
 internal static class Program
 {
+    private static Mutex? _singleInstanceMutex;
+
     [STAThread]
     private static void Main(string[] args)
     {
         if(args.Contains("--direct-ocr-self-test")){Environment.ExitCode=DirectOcrTests.Run();return;}
         if(args.Contains("--ocr-self-test")){Environment.ExitCode=OcrTests.Run();return;}
         if(args.Contains("--self-test")){Environment.ExitCode=CaptureSelfTest.Run();return;}
+        _singleInstanceMutex = new Mutex(true, "CaptureZoo.Tray.SingleInstance", out var createdNew);
+        if (!createdNew)
+        {
+            AppLog.Info("Another CaptureZoo instance is already running; this instance exits.");
+            return;
+        }
         try
         {
             AppLog.Info("Application started.");
@@ -22,7 +31,7 @@ internal static class Program
         catch (Exception error)
         {
             AppLog.Error(error);
-            MessageBox.Show(UiLanguage.T("起動に失敗しました。CaptureZoo.log を送ってください。"), "CaptureZoo");
+            MessageBox.Show(UiLanguage.T("起動に失敗しました。CaptureZoo.log を送ってください。"), "Capture");
         }
 
     }
