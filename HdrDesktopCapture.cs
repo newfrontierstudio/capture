@@ -46,12 +46,31 @@ internal static class HdrDesktopCapture
         return false;
     }
 
+    private enum Fp16Outcome { Captured, BlackFrame, Failed }
+
     private static bool CaptureOutput(IDXGIAdapter adapter, IDXGIOutput output, Rectangle region, out Bitmap image)
+    {
+        image = null!;
+        var outcome = CaptureFp16(adapter, output, region, out image);
+        if (outcome == Fp16Outcome.Captured) return true;
+        if (outcome == Fp16Outcome.BlackFrame)
+        {
+            // CaptureFp16 returns only after its frame has been released and its
+            // duplication object disposed. DXGI allows just one duplication per
+            // output, so the BGRA retry must wait for that release: starting it
+            // while the FP16 frame was still held failed with E_INVALIDARG and
+            // the capture fell through to the slow GDI path.
+            return CaptureBgra(adapter, output, region, out image);
+        }
+        return false;
+    }
+
+    private static Fp16Outcome CaptureFp16(IDXGIAdapter adapter, IDXGIOutput output, Rectangle region, out Bitmap image)
     {
         image = null!;
         var levels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1 };
         var createResult = D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.None, levels, out var device);
-        if (createResult.Failure || device is null) return false;
+        if (createResult.Failure || device is null) return Fp16Outcome.Failed;
         using (device)
         {
             var context = device.ImmediateContext;
@@ -78,7 +97,7 @@ internal static class HdrDesktopCapture
             {
                 duplication.AcquireNextFrame(1000, out _, out resource).CheckError();
                 frameAcquired = true;
-                if (resource is null) return false;
+                if (resource is null) return Fp16Outcome.Failed;
                 using var texture = resource.QueryInterface<ID3D11Texture2D>();
                 context.CopyResource(staging, texture);
                 var mapped = context.Map(staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
@@ -90,14 +109,14 @@ internal static class HdrDesktopCapture
                         image.Dispose();
                         image = null!;
                         AppLog.Info("FP16 frame is entirely zero; retrying with DirectX BGRA desktop duplication.");
-                        return CaptureBgra(adapter, output, region, out image);
+                        return Fp16Outcome.BlackFrame;
                     }
                 }
                 finally
                 {
                     context.Unmap(staging, 0);
                 }
-                return true;
+                return Fp16Outcome.Captured;
             }
             finally
             {
@@ -138,7 +157,12 @@ internal static class HdrDesktopCapture
                 var mapped = context.Map(staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
                 try
                 {
-                    image = CopyBgraRegion(mapped, region, desktop.Left, desktop.Top);
+                    image = CopyBgraRegion(mapped.DataPointer, mapped.RowPitch, region, desktop.Left, desktop.Top)!;
+                    if (image is null)
+                    {
+                        AppLog.Info("BGRA DirectX fallback returned an entirely black frame; falling back to GDI.");
+                        return false;
+                    }
                     AppLog.Info("BGRA DirectX fallback succeeded.");
                     return true;
                 }
@@ -181,24 +205,40 @@ internal static class HdrDesktopCapture
         return bitmap;
     }
 
-    private static unsafe Bitmap CopyBgraRegion(MappedSubresource mapped, Rectangle region, int outputLeft, int outputTop)
+    internal static unsafe Bitmap? CopyBgraRegion(nint pixels, uint rowPitch, Rectangle region, int outputLeft, int outputTop)
     {
         var bitmap = new Bitmap(region.Width, region.Height, PixelFormat.Format32bppPArgb);
-        var bits = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.WriteOnly, bitmap.PixelFormat);
+        bool hasColor = false;
         try
         {
-            var offsetX = region.Left - outputLeft;
-            var offsetY = region.Top - outputTop;
-            var rowLength = region.Width * 4;
-            for (var y = 0; y < region.Height; y++)
+            var bits = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.WriteOnly, bitmap.PixelFormat);
+            try
             {
-                var source = (byte*)mapped.DataPointer + (offsetY + y) * mapped.RowPitch + offsetX * 4;
-                var destination = (byte*)bits.Scan0 + y * bits.Stride;
-                Buffer.MemoryCopy(source, destination, bits.Stride, rowLength);
+                int offsetX = region.Left - outputLeft;
+                int offsetY = region.Top - outputTop;
+                for (int y = 0; y < region.Height; y++)
+                {
+                    var source = (uint*)((byte*)pixels + (offsetY + y) * rowPitch) + offsetX;
+                    var destination = (uint*)((byte*)bits.Scan0 + y * bits.Stride);
+                    for (int x = 0; x < region.Width; x++)
+                    {
+                        uint rgb = source[x] & 0x00FFFFFFu;
+                        hasColor |= rgb != 0;
+                        destination[x] = rgb | 0xFF000000u;
+                    }
+                }
             }
+            finally { bitmap.UnlockBits(bits); }
+
+            if (hasColor) return bitmap;
         }
-        finally { bitmap.UnlockBits(bits); }
-        return bitmap;
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+        bitmap.Dispose();
+        return null;
     }
 
     private static byte ToSrgb(ushort raw)

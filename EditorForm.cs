@@ -10,6 +10,19 @@ internal sealed class EditorForm : Form
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int valueSize);
 
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int virtualKey);
+
+    private bool _formActive = true;
+    internal Func<MouseButtons, bool>? ButtonStateOverride;
+
+    private bool IsPhysicallyDown(MouseButtons button)
+    {
+        if (ButtonStateOverride is { } check) return check(button);
+        var virtualKey = button == MouseButtons.Left ? 0x01 : button == MouseButtons.Right ? 0x02 : 0x04;
+        return (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -258,7 +271,7 @@ internal sealed class EditorForm : Form
         _trpToggle.Click+=(_,_)=>{_preferences.TrpEnabled=!_preferences.TrpEnabled;UpdateTrpButton();_preferences.Save();};
         _toolbar.Controls.Add(_trpToggle);UpdateTrpButton();
         var ocr=new Button{Text="OCR",Width=72,Height=SwatchSize,ForeColor=Color.White,BackColor=Color.FromArgb(70,73,82),FlatStyle=FlatStyle.Flat,Padding=new Padding(4,0,4,0),Location=new Point(4,8),AccessibleName=UiLanguage.T("文字を読み取る（OCR）")};ocr.Click+=(_,_)=>ReadText();_ocrHost.Controls.Add(ocr);
-        _canvasMenu.Items.Add("OCR",null,(_,_)=>ReadText());_canvas.Disposed+=(_,_)=>_canvasMenu.Dispose();
+        _canvasMenu.Items.Add("Copy",null,(_,_)=>{FinishStroke(false);CopyCurrentImage();});_canvasMenu.Items.Add("OCR",null,(_,_)=>ReadText());var undoMenuItem=_canvasMenu.Items.Add("Undo",null,(_,_)=>RestoreUndo());var redoMenuItem=_canvasMenu.Items.Add("Redo",null,(_,_)=>RestoreRedo());_canvasMenu.Opening+=(_,_)=>{undoMenuItem.Enabled=_undoHistory.Count>0;redoMenuItem.Enabled=_redoHistory.Count>0;};_canvas.Disposed+=(_,_)=>_canvasMenu.Dispose();
         HighlightSelectedBrushSize();
 
         _toolbarViewport.Controls.Add(_toolbar);
@@ -277,7 +290,9 @@ internal sealed class EditorForm : Form
         _canvas.Paint += PaintStrokePreview;
         _canvas.Paint += PaintOcrSelection;
         _canvas.RenderGpu=()=>_gpuRenderer.Draw(_canvas.Handle,_canvas.ClientSize,_strokeChanged&&_undoHistory.Count>0?_undoHistory[^1]:_image,_gpuImageRevision,_gpuStrokeId,_strokeSegments,_smoothStroke.Preview,EffectivePenColor,_penWidth,_canvas.BackColor,_ocrSelection,_preferences.OutlineEnabled,EffectiveOutlineColor,OutlineWidth);
-        _canvas.MouseCaptureChanged += (_, _) => { if (!_canvas.Capture){CancelOcrSelection();EndStroke();} };
+        Activated += (_, _) => _formActive = true;
+        Deactivate += (_, _) => _formActive = false;
+        _canvas.MouseCaptureChanged += (_, _) => { if (!_canvas.Capture) OnCanvasCaptureLost(); };
         _canvas.CanvasDoubleClick += (_, _) => CopyAndClose();
 
         _toolbarHost.Resize += (_, _) => CenterToolbar();
@@ -292,6 +307,24 @@ internal sealed class EditorForm : Form
 
     internal void ApplyLanguage(){UiLanguage.Apply(this);for(int i=0;i<_swatchButtons.Count;i++)_swatchButtons[i].AccessibleName=UiLanguage.F("色 {0}",i+1);for(int i=0;i<_brushSizeButtons.Count;i++)_brushSizeButtons[i].AccessibleName=UiLanguage.F("ブラシサイズ {0}",_preferences.BrushSizes[i]);foreach(ToolStripItem item in _canvasMenu.Items)UiLanguage.Apply(item);foreach(Form owned in OwnedForms)UiLanguage.Apply(owned);}
     private void ReadText(Rectangle? bounds=null){EndStroke();using var image=bounds is {} region?_image.Clone(region,System.Drawing.Imaging.PixelFormat.Format32bppArgb):new Bitmap(_image);if(OcrRequestOverride!=null){OcrRequestOverride(image);return;}using var dialog=new OcrDialog(image);dialog.ShowDialog(this);}
+    // MouseCaptureChanged fires not only on a real button release but also when
+    // capture is taken away for a moment (another control in this window, a
+    // system transient) while the button is still held down. Ending the stroke
+    // there breaks the line and forces a fresh press, so such a loss is treated
+    // as temporary while the button that started the gesture is physically down
+    // and this editor is still the active window: capture is taken back and the
+    // gesture continues. A loss with the button up, or after this editor was
+    // deactivated, is a real end and finishes the gesture exactly once.
+    private void OnCanvasCaptureLost()
+    {
+        if (_formActive && !IsDisposed && !_canvas.IsDisposed)
+        {
+            if (_last is not null && IsPhysicallyDown(MouseButtons.Left)) { _canvas.Capture = true; if (_canvas.Capture) { AppLog.Info("Mouse capture lost mid-stroke; taken back because the left button is still down."); return; } }
+            if (_ocrSelecting && IsPhysicallyDown(MouseButtons.Right)) { _canvas.Capture = true; if (_canvas.Capture) { AppLog.Info("Mouse capture lost during OCR selection; taken back because the right button is still down."); return; } }
+        }
+        CancelOcrSelection();
+        EndStroke();
+    }
     private void CancelOcrSelection(){if(!_ocrSelecting&&_ocrSelection==null)return;_ocrSelecting=false;_ocrSelection=null;_canvas.Invalidate();}
     private void FinishOcrSelection(Point end){if(!_ocrSelecting)return;var origin=_ocrOrigin;var region=OcrSelection.Bounds(origin,end,_canvas.ClientSize,_image.Size);bool drag=OcrSelection.Dragged(origin,end);CancelOcrSelection();_canvas.Capture=false;if(drag){if(region is {} rect&&rect.Width>=2&&rect.Height>=2)ReadText(rect);}else _canvasMenu.Show(_canvas,end);}
     private void PaintOcrSelection(object? sender,PaintEventArgs e){if(_ocrSelection is not {} rect)return;var box=_canvas.ClientRectangle;float scale=Math.Min((float)box.Width/_image.Width,(float)box.Height/_image.Height);var display=new RectangleF((box.Width-_image.Width*scale)/2+rect.Left*scale,(box.Height-_image.Height*scale)/2+rect.Top*scale,rect.Width*scale,rect.Height*scale);using var fill=new SolidBrush(Color.FromArgb(40,0,160,220));using var pen=new Pen(Color.FromArgb(0,140,210),1);e.Graphics.FillRectangle(fill,display);e.Graphics.DrawRectangle(pen,display.X,display.Y,display.Width,display.Height);}

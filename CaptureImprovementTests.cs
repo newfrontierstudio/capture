@@ -56,6 +56,40 @@ internal static class CaptureImprovementTests
    editor.Close();if(undo.Count!=0||redo.Count!=0)throw new Exception("Closing editor retained undo/redo images");
   }
   using(var reopened=new EditorForm(source,_=>{})){foreach(string field in new[]{"_undoHistory","_redoHistory"})if(((List<Bitmap>)typeof(EditorForm).GetField(field,Private)!.GetValue(reopened)!).Count!=0)throw new Exception("New editor restored old history");}
-  File.WriteAllText(Path.Combine(root,"improvement-results.txt"),"PASS release-to-copy exactly once; no copy on close, even unfinished stroke; simultaneous independent editors; undo/redo clipboard refresh; initial copy before Shown with fake clipboard; cancellation; fractional zoom coordinates; antialiased pen pixels; stroke context reuse; undo/redo; live HSV picker preview and Cancel restoration; maximum ten-step history; histories cleared on editor close and never restored; no full-image history copy for a click without drawing. No desktop capture or real clipboard changes.");
+  int resumed=0;
+  using(var editor=new EditorForm(source,_=>resumed++)){
+   var type=typeof(EditorForm);var canvas=(PictureBox)type.GetField("_canvas",Private)!.GetValue(editor)!;canvas.Dock=DockStyle.None;canvas.Size=new Size(320,200);
+   editor.Show();Application.DoEvents();var baseline=resumed;
+   editor.ButtonStateOverride=b=>b==MouseButtons.Left;
+   type.GetMethod("CanvasMouseDown",Private)!.Invoke(editor,[canvas,new MouseEventArgs(MouseButtons.Left,1,20,20,0)]);
+   type.GetMethod("CanvasMouseMove",Private)!.Invoke(editor,[canvas,new MouseEventArgs(MouseButtons.Left,0,80,50,0)]);
+   var strokeGraphics=type.GetField("_strokeGraphics",Private)!.GetValue(editor);
+   if(strokeGraphics==null)throw new Exception("Stroke did not start before capture loss");
+   canvas.Capture=false;
+   if(!canvas.Capture)throw new Exception("Capture was not taken back after a temporary loss");
+   if(!ReferenceEquals(strokeGraphics,type.GetField("_strokeGraphics",Private)!.GetValue(editor)))throw new Exception("Temporary capture loss ended the stroke");
+   if(resumed!=baseline)throw new Exception("Temporary capture loss copied the image");
+   type.GetMethod("CanvasMouseMove",Private)!.Invoke(editor,[canvas,new MouseEventArgs(MouseButtons.Left,0,140,80,0)]);
+   if(!ReferenceEquals(strokeGraphics,type.GetField("_strokeGraphics",Private)!.GetValue(editor)))throw new Exception("Stroke did not continue after capture was taken back");
+   editor.ButtonStateOverride=null;
+   type.GetMethod("EndStroke",Private)!.Invoke(editor,null);
+   if(resumed!=baseline+1)throw new Exception("Pen release after a resumed stroke must copy exactly once");
+   type.GetMethod("CanvasMouseDown",Private)!.Invoke(editor,[canvas,new MouseEventArgs(MouseButtons.Left,1,20,20,0)]);
+   type.GetMethod("CanvasMouseMove",Private)!.Invoke(editor,[canvas,new MouseEventArgs(MouseButtons.Left,0,90,60,0)]);
+   canvas.Capture=false;
+   if(type.GetField("_strokeGraphics",Private)!.GetValue(editor)!=null)throw new Exception("Capture loss with the button up did not end the stroke");
+   if(resumed!=baseline+2)throw new Exception("Capture loss with the button up must copy exactly once");
+   type.GetMethod("EndStroke",Private)!.Invoke(editor,null);
+   if(resumed!=baseline+2)throw new Exception("Repeated stroke cleanup copied again after capture loss");
+   editor.ButtonStateOverride=b=>b==MouseButtons.Right;
+   type.GetMethod("CanvasMouseDown",Private)!.Invoke(editor,[canvas,new MouseEventArgs(MouseButtons.Right,1,30,30,0)]);
+   canvas.Capture=false;
+   if(!(bool)type.GetField("_ocrSelecting",Private)!.GetValue(editor)!)throw new Exception("Temporary capture loss cancelled the OCR selection");
+   editor.ButtonStateOverride=null;
+   canvas.Capture=false;
+   if((bool)type.GetField("_ocrSelecting",Private)!.GetValue(editor)!)throw new Exception("Capture loss with the button up did not cancel the OCR selection");
+   editor.Close();
+  }
+  File.WriteAllText(Path.Combine(root,"improvement-results.txt"),"PASS release-to-copy exactly once; no copy on close, even unfinished stroke; simultaneous independent editors; undo/redo clipboard refresh; initial copy before Shown with fake clipboard; cancellation; fractional zoom coordinates; antialiased pen pixels; stroke context reuse; undo/redo; live HSV picker preview and Cancel restoration; maximum ten-step history; histories cleared on editor close and never restored; stroke and OCR selection resume after a temporary capture loss while the button is held, with no copy; capture loss with the button up ends the gesture and copies exactly once; no full-image history copy for a click without drawing. No desktop capture or real clipboard changes.");
  }
 }

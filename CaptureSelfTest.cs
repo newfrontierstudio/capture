@@ -3,11 +3,30 @@ namespace CaptureZoo;
 
 internal static class CaptureSelfTest
 {
+    private static unsafe void CheckBgraFallback()
+    {
+        // The crop occupies columns 1 and 2. Pixels outside it and row padding
+        // must not make the all-black crop pass.
+        uint[] source = [0x0000FF00u, 0xFF000000u, 0u, 0xFFFFFFFFu, 5u, 0u, 0xFF000000u, 9u];
+        var crop = new Rectangle(11, 20, 2, 2);
+        fixed (uint* pixels = source)
+        {
+            using var black = HdrDesktopCapture.CopyBgraRegion((nint)pixels, 16, crop, 10, 20);
+            if (black is not null) throw new Exception("An all-black BGRA crop did not request GDI fallback.");
+
+            source[6] = 0x00000001u;
+            using var dark = HdrDesktopCapture.CopyBgraRegion((nint)pixels, 16, crop, 10, 20);
+            if (dark is null || dark.GetPixel(1, 1).ToArgb() != Color.FromArgb(255, 0, 0, 1).ToArgb())
+                throw new Exception("A visible dark BGRA pixel was lost or treated as black.");
+        }
+    }
+
     internal static int Run()
     {
         string? previous=EditorPreferences.TestPath;string root=Path.Combine(Environment.CurrentDirectory,"work","capture-source-check");Directory.CreateDirectory(root);EditorPreferences.TestPath=Path.Combine(root,"preferences-"+Guid.NewGuid().ToString("N")+".json");
         try{
             ApplicationConfiguration.Initialize();
+            CheckBgraFallback();
             using var icon=AppIcon.Load();
             using var source=new Bitmap(160,100);
             using(var graphics=Graphics.FromImage(source))graphics.Clear(Color.White);
