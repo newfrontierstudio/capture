@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Product>Capture</Product><AssemblyTitle>Capture</AssemblyTitle><Version>1.0.27</Version><FileVersion>1.0.27.0</FileVersion><AssemblyVersion>1.0.27.0</AssemblyVersion>
+    <Product>Capture</Product><AssemblyTitle>Capture</AssemblyTitle><Version>1.0.28</Version><FileVersion>1.0.28.0</FileVersion><AssemblyVersion>1.0.28.0</AssemblyVersion>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>

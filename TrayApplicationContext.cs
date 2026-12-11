@@ -283,6 +283,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        Watchdog.RequestStop();
         _hotkeyRetryTimer.Stop();
         _hotkeyRetryTimer.Dispose();
         CancelCapture();

@@ -11,6 +11,8 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        var watchdogIndex=Array.IndexOf(args,"--watchdog");
+        if(watchdogIndex>=0&&watchdogIndex+1<args.Length&&int.TryParse(args[watchdogIndex+1],out var watchdogPid)){Watchdog.Run(watchdogPid);return;}
         if(args.Contains("--direct-ocr-self-test")){Environment.ExitCode=DirectOcrTests.Run();return;}
         if(args.Contains("--ocr-self-test")){Environment.ExitCode=OcrTests.Run();return;}
         if(args.Contains("--self-test")){Environment.ExitCode=CaptureSelfTest.Run();return;}
@@ -23,6 +25,7 @@ internal static class Program
         try
         {
             AppLog.Info("Application started.");
+            if(!args.Contains("--no-watchdog"))Watchdog.Start();
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             ApplicationConfiguration.Initialize();
             // メインウィンドウは持たず、タスクトレイに常駐してF10を待ち受ける。
