@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="capture-icon.png" width="200" alt="Capture">
+  <img src="capture-icon.png" width="220" alt="Capture">
 </p>
 
 # Capture
