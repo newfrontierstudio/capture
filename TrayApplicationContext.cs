@@ -110,10 +110,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _dispatcher.BeginInvoke((Action)RunCaptureFlow);
         };
 
-        if(System.Diagnostics.Process.GetProcessesByName("CaptureZoo").Length > 1) _dispatcher.BeginInvoke((Action)RunCaptureFlow);
 
         AppLog.Info($"Tray daemon started. {_captureKey} registration: {_hotkeyWindow.IsRegistered}.");
-        if(!_hotkeyWindow.IsRegistered && System.Diagnostics.Process.GetProcessesByName("CaptureZoo").Length <= 1)_trayIcon.ShowBalloonTip(5000,"Capture",UiLanguage.F("{0}を登録できません。アイコンの右クリックで別のキーを選んでください。",_captureKey),ToolTipIcon.Warning);
+        if(!_hotkeyWindow.IsRegistered)_trayIcon.ShowBalloonTip(5000,"Capture",UiLanguage.F("{0}を登録できません。アイコンの右クリックで別のキーを選んでください。",_captureKey),ToolTipIcon.Warning);
         _hotkeyRetryTimer.Tick += (_, _) => RetryHotkeyRegistration();
         if (!_hotkeyWindow.IsRegistered || !ocrHotkey.IsRegistered)
         {
