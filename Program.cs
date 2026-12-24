@@ -16,6 +16,7 @@ internal static class Program
         if(args.Contains("--direct-ocr-self-test")){Environment.ExitCode=DirectOcrTests.Run();return;}
         if(args.Contains("--ocr-self-test")){Environment.ExitCode=OcrTests.Run();return;}
         if(args.Contains("--self-test")){Environment.ExitCode=CaptureSelfTest.Run();return;}
+        if(args.Contains("--capture-diagnostic")){Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);ApplicationConfiguration.Initialize();Environment.ExitCode=HdrDesktopCapture.Diagnose();return;}
         _singleInstanceMutex = new Mutex(true, "CaptureZoo.Tray.SingleInstance", out var createdNew);
         if (!createdNew)
         {
@@ -47,7 +48,7 @@ internal static class DesktopSnapshot
         var area = SystemInformation.VirtualScreen;
         // On an HDR display GDI can return a black desktop. Prefer the same FP16
         // capture and tone-mapping path used for the final shared image.
-        if (HdrDesktopCapture.TryCapture(area, out var hdrImage)) { AppLog.Info("Overlay snapshot: HDR DirectX path."); return hdrImage; }
+        if (HdrDesktopCapture.TryCapture(area, out var hdrImage)) { AppLog.Info("Overlay snapshot: 24-bit DirectX path (HDR frozen)."); return hdrImage; }
         AppLog.Info("Overlay snapshot: GDI fallback path.");
         var image = new Bitmap(area.Width, area.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         using var graphics = Graphics.FromImage(image);

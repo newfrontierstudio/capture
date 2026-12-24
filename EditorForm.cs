@@ -136,6 +136,8 @@ internal sealed class EditorForm : Form
     private Button? _trpToggle;
     private readonly System.Windows.Forms.Timer _outlineSaveTimer=new(){Interval=300};
     private bool _choosingOutlineColor;
+    private bool _pickingColor;
+    private Button? _pickerButton;
     private Bitmap? _pendingStrokeSnapshot;
     private PointF? _last;
     private readonly SmoothStroke _smoothStroke=new();
@@ -215,10 +217,20 @@ internal sealed class EditorForm : Form
             swatch.Paint+=(_,args)=>{if(currentIndex!=_preferences.OutlinePaletteIndex)return;using var outer=new Pen(OutlineColor,3);using var inner=new Pen(Color.White,1);args.Graphics.DrawRectangle(outer,1,1,swatch.Width-3,swatch.Height-3);args.Graphics.DrawRectangle(inner,4,4,swatch.Width-9,swatch.Height-9);};
             swatch.Click += (_, _) => {if(_choosingOutlineColor){_preferences.OutlinePaletteIndex=currentIndex;_choosingOutlineColor=false;UpdateOutlineControls();_preferences.Save();}else SelectColor(currentIndex);};
             swatch.OptionDoubleClick += (_, _) => EditColor(currentIndex);
+            swatch.MouseUp += (_, e) => { if (e.Button == MouseButtons.Right) EditColor(currentIndex); };
             _swatchButtons.Add(swatch);
             _toolbar.Controls.Add(swatch);
         }
         HighlightSelected();
+        // Colour picker (eyedropper): one click freezes the screen (editor
+        // included) and the next click takes that pixel colour into the
+        // selected palette slot. The old silent toggle-then-click-image
+        // two-step read as "not working" and could not pick outside the image.
+        _pickerButton=new Button{Name="ToolbarEyedropperButton",Width=36,Height=SwatchSize,BackColor=Color.FromArgb(39,42,46),FlatStyle=FlatStyle.Flat,TabStop=false,Margin=new Padding(6,0,0,0),AccessibleName=UiLanguage.T("スポイト")};
+        _pickerButton.FlatAppearance.BorderColor=Color.White;_pickerButton.FlatAppearance.BorderSize=0;
+        _pickerButton.Paint+=(_,args)=>ColorPickerDialog.DrawPipette(args.Graphics,new Rectangle(6,4,24,24),_pickingColor?Color.FromArgb(84,216,255):Color.White,_penColor);
+        _pickerButton.Click+=(_,_)=>PickColorFromScreen();
+        _toolbar.Controls.Add(_pickerButton);
 
         var brushSizeHost = new FlowLayoutPanel
         {
@@ -518,6 +530,7 @@ internal sealed class EditorForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if(keyData==Keys.Escape&&_pickingColor){SetPickingColor(false);return true;}
         if(keyData==Keys.Escape&&_ocrSelecting){CancelOcrSelection();_canvas.Capture=false;return true;}
         if(keyData==(Keys.Control|Keys.Shift|Keys.O)){CancelOcrSelection();_canvas.Capture=false;ReadText();return true;}
         if (keyData == (Keys.Control | Keys.Z))
@@ -582,8 +595,33 @@ internal sealed class EditorForm : Form
         FinishStroke(false);CopyCurrentImage();Close();
     }
 
+    private void SetPickingColor(bool on){_pickingColor=on;_canvas.Cursor=on?Cursors.Cross:Cursors.Default;_pickerButton?.Invalidate();_pickerButton?.Update();}
+    private void PickColorFromScreen()
+    {
+        if(_pickingColor)return;
+        SetPickingColor(true);
+        try{if(ColorPickerDialog.TryPickFromScreen(this,false,out var picked))ApplyPickedColor(picked);}
+        finally{SetPickingColor(false);}
+    }
+    internal void ApplyPickedColor(Color picked)
+    {
+        picked=Color.FromArgb(255,picked);
+        int index=_preferences.SelectedPaletteIndex;
+        _preferences.PaletteColors[index]=picked.ToArgb();
+        _swatchButtons[index].BackColor=picked;
+        SelectColor(index);
+        _pickerButton?.Invalidate();
+    }
+    private void PickColorAt(Point location)
+    {
+        var point=ImagePoint(location);
+        int x=Math.Clamp((int)Math.Round(point.X),0,_image.Width-1),y=Math.Clamp((int)Math.Round(point.Y),0,_image.Height-1);
+        ApplyPickedColor(_image.GetPixel(x,y));
+        SetPickingColor(false);
+    }
     private void CanvasMouseDown(object? sender, MouseEventArgs e)
     {
+        if(_pickingColor&&e.Button==MouseButtons.Left){PickColorAt(e.Location);return;}
         if(e.Button==MouseButtons.Right){EndStroke();_ocrOrigin=_ocrCurrent=e.Location;_ocrSelecting=true;_ocrSelection=null;_canvas.Capture=true;return;}
         if (e.Button != MouseButtons.Left) return;
         CancelOcrSelection();EndStroke();

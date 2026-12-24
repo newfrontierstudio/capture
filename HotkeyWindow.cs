@@ -25,6 +25,11 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
     private bool _failedBefore;
     internal bool IsRegistered {get;private set;}
     internal int LastError {get;private set;}
+    internal Keys Key => _key;
+    internal DateTime? RegisteredAt {get;private set;}
+    internal DateTime? LastReceivedAt {get;private set;}
+    internal int PressCount {get;private set;}
+    internal int ReregisterCount {get;private set;}
 
     public event Action? HotkeyPressed;
 
@@ -50,6 +55,8 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
         IsRegistered = RegisterHotKey(Handle, _id, _modifiers | 0x4000, (uint)_key);
         if (IsRegistered)
         {
+            RegisteredAt = DateTime.Now;
+            LastError = 0;
             if (_failedBefore) AppLog.Info($"RegisterHotKey recovered for {_key} (id {_id}).");
             return true;
         }
@@ -63,15 +70,33 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
         return false;
     }
 
+    /// <summary>
+    /// 登録済みでも解除して登録し直す。後から設置された低レベルキーボード
+    /// フックに飲まれている状態や、スリープ復帰・ロック解除後のサイレント
+    /// 失効から自動復帰するための定期再登録(B対策)。
+    /// </summary>
+    public bool Reregister(string reason)
+    {
+        if (IsRegistered) UnregisterHotKey(Handle, _id);
+        IsRegistered = false;
+        ReregisterCount++;
+        var ok = TryRegister();
+        AppLog.Info($"Hotkey {_key} reregister ({reason}) #{ReregisterCount}: {(ok ? "ok" : $"FAILED error {LastError}")}, presses={PressCount}, last={(LastReceivedAt?.ToString("HH:mm:ss") ?? "never")}.");
+        return ok;
+    }
+
     public bool TryChangeKey(Keys key)
     {
         if (key < Keys.F1 || key > Keys.F12) return false;
-        var nextId = _id == 1 ? 2 : 1;
+        // 窓ごとに衝突しないID帯を使う(旧: 1<->2切替でOCR窓(id 10)が1へ移り衝突し得た)
+        var nextId = _id < 100 ? _id + 100 : _id - 100;
         if (!RegisterHotKey(Handle, nextId, 0x4000, (uint)key)) return false;
         UnregisterHotKey(Handle, _id);
         _id = nextId;
         _key = key;
         IsRegistered=true;
+        RegisteredAt = DateTime.Now;
+        LastError = 0;
         return true;
     }
 
@@ -79,6 +104,9 @@ internal sealed class HotkeyWindow : NativeWindow, IDisposable
     {
         if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == _id)
         {
+            PressCount++;
+            LastReceivedAt = DateTime.Now;
+            AppLog.Info($"Hotkey {_key} received (#{PressCount}).");
             HotkeyPressed?.Invoke();
         }
         base.WndProc(ref m);

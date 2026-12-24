@@ -7,6 +7,7 @@ internal static class SmoothStrokeTests
  internal static void Run(string root)
  {
   void Check(bool ok,string text){if(!ok)throw new Exception(text);}
+  Check(SmoothStroke.RustAvailable,"Rust capture_core.dll must be active in self-test");
   var input=Enumerable.Range(0,13).Select(i=>{double angle=i*Math.PI/6;return new PointF(150+100*(float)Math.Cos(angle),150+100*(float)Math.Sin(angle));}).ToArray();
   var smoother=new SmoothStroke();var curves=new List<SmoothStroke.Segment>();smoother.Start(input[0]);Check(smoother.Add(input[1])==null&&smoother.Preview!=null,"First movement must preview immediately");
   for(int i=2;i<input.Length;i++){var curve=smoother.Add(input[i]);if(curve.HasValue)curves.Add(curve.Value);}curves.Add(smoother.Preview!.Value);

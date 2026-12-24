@@ -7,3 +7,4 @@ artifacts/
 *.log
 editor-preferences.json
 hotkey.txt
+rust/capture-core/target/

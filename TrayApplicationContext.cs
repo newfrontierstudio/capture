@@ -36,6 +36,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         "CaptureZoo", "hotkey.txt");
     private readonly Control _dispatcher = new();
     private readonly System.Windows.Forms.Timer _hotkeyRetryTimer = new() { Interval = 5000 };
+    private readonly ToolStripMenuItem _hotkeyStatusItem = new() { Enabled = false };
+    private const int ReregisterIntervalMs = 60000;
 
     public TrayApplicationContext()
     {
@@ -71,6 +73,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         var exitItem = new ToolStripMenuItem("Exit");
         exitItem.Click += (_, _) => ExitThread();
 
+        menu.Items.Add(_hotkeyStatusItem);
         menu.Items.Add(captureItem);
         menu.Items.Add(_hotkeyMenu);
         ocrItem=new ToolStripMenuItem($"OCR ({ocrKey})");
@@ -113,23 +116,75 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         AppLog.Info($"Tray daemon started. {_captureKey} registration: {_hotkeyWindow.IsRegistered}.");
         if(!_hotkeyWindow.IsRegistered)_trayIcon.ShowBalloonTip(5000,"Capture",UiLanguage.F("{0}を登録できません。アイコンの右クリックで別のキーを選んでください。",_captureKey),ToolTipIcon.Warning);
-        _hotkeyRetryTimer.Tick += (_, _) => RetryHotkeyRegistration();
-        if (!_hotkeyWindow.IsRegistered || !ocrHotkey.IsRegistered)
+        _hotkeyRetryTimer.Tick += (_, _) => HotkeyTimerTick();
+        // A: 状態を常時可視化。B: 登録済みでも60秒ごとに再登録して横取り・失効から復帰。
+        // 未登録の間は5秒間隔で登録を試みる。
+        _hotkeyRetryTimer.Interval = (_hotkeyWindow.IsRegistered && ocrHotkey.IsRegistered) ? ReregisterIntervalMs : 5000;
+        _hotkeyRetryTimer.Start();
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        UpdateHotkeyStatus();
+        AppLog.Info($"Hotkey monitor started: capture {_captureKey}={_hotkeyWindow.IsRegistered}, ocr {ocrKey}={ocrHotkey.IsRegistered}, reregister every {ReregisterIntervalMs / 1000}s.");
+        // Warm the DXGI duplication/device/staging cache and the Rust
+        // tone-map LUT now, so the first F9 is as fast as later ones
+        // (~35ms measured) instead of paying device creation (~185ms).
+        _dispatcher.BeginInvoke((Action)(() =>
         {
-            AppLog.Info("Hotkey registration incomplete; retrying every 5 seconds until both keys are registered.");
-            _hotkeyRetryTimer.Start();
-        }
+            try
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                using var warm = DesktopSnapshot.Capture();
+                AppLog.Info($"Capture warmup done in {watch.ElapsedMilliseconds}ms.");
+            }
+            catch (Exception error) { AppLog.Error(error); }
+        }));
     }
 
-    private void RetryHotkeyRegistration()
+    private void HotkeyTimerTick()
     {
-        if (!_hotkeyWindow.IsRegistered) _hotkeyWindow.TryRegister();
-        if (!ocrHotkey.IsRegistered) ocrHotkey.TryRegister();
         if (_hotkeyWindow.IsRegistered && ocrHotkey.IsRegistered)
         {
-            _hotkeyRetryTimer.Stop();
-            AppLog.Info("Hotkey registration recovered; retry stopped.");
+            _hotkeyWindow.Reregister("periodic");
+            ocrHotkey.Reregister("periodic");
         }
+        else
+        {
+            if (!_hotkeyWindow.IsRegistered) _hotkeyWindow.TryRegister();
+            if (!ocrHotkey.IsRegistered) ocrHotkey.TryRegister();
+        }
+        _hotkeyRetryTimer.Interval = (_hotkeyWindow.IsRegistered && ocrHotkey.IsRegistered) ? ReregisterIntervalMs : 5000;
+        UpdateHotkeyStatus();
+    }
+
+    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        AppLog.Info($"Session switch: {e.Reason}; reregistering hotkeys.");
+        _dispatcher.BeginInvoke((Action)(() =>
+        {
+            _hotkeyWindow.Reregister($"session {e.Reason}");
+            ocrHotkey.Reregister($"session {e.Reason}");
+            UpdateHotkeyStatus();
+        }));
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume) return;
+        AppLog.Info("Power resume; reregistering hotkeys.");
+        _dispatcher.BeginInvoke((Action)(() =>
+        {
+            _hotkeyWindow.Reregister("power resume");
+            ocrHotkey.Reregister("power resume");
+            UpdateHotkeyStatus();
+        }));
+    }
+
+    private void UpdateHotkeyStatus()
+    {
+        string Mark(HotkeyWindow w) => w.IsRegistered ? "OK" : $"NG({w.LastError})";
+        string Last(HotkeyWindow w) => w.LastReceivedAt?.ToString("HH:mm:ss") ?? "-";
+        _hotkeyStatusItem.Text = $"{_captureKey}: {Mark(_hotkeyWindow)} last {Last(_hotkeyWindow)} / {ocrKey}: {Mark(ocrHotkey)} last {Last(ocrHotkey)}";
+        _trayIcon.Text = $"Capture {_captureKey} {Mark(_hotkeyWindow)} / OCR {ocrKey} {Mark(ocrHotkey)}";
     }
 
     private void ChangeHotkey(Keys key)
@@ -157,9 +212,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
         _captureKey = key;
         _captureItem.Text = $"Capture now ({key})";
-        _trayIcon.Text = UiLanguage.F("Capture ({0}でキャプチャ)",key);
         foreach (ToolStripMenuItem item in _hotkeyMenu.DropDownItems) item.Checked = (Keys)item.Tag! == key;
         RefreshShortcutMenus();
+        UpdateHotkeyStatus();
         AppLog.Info($"Capture hotkey changed to {key}.");
     }
 
@@ -175,7 +230,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if(!ocrHotkey.TryChangeKey(key)){MessageBox.Show(UiLanguage.F("{0} は他のアプリで使用されています。別のキーを選んでください。",key),"Capture");return;}
         try{Directory.CreateDirectory(Path.GetDirectoryName(OcrKeyPath)!);File.WriteAllText(OcrKeyPath,key.ToString());}
         catch(Exception error){ocrHotkey.TryChangeKey(ocrKey);AppLog.Error(error);MessageBox.Show(UiLanguage.T("ショートカット設定を保存できませんでした。"),"Capture");return;}
-        ocrKey=key;RefreshShortcutMenus();
+        ocrKey=key;RefreshShortcutMenus();UpdateHotkeyStatus();
     }
 
     private void RunCaptureFlow()
@@ -283,6 +338,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         Watchdog.RequestStop();
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _hotkeyRetryTimer.Stop();
         _hotkeyRetryTimer.Dispose();
         CancelCapture();
